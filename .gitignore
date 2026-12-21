@@ -1,0 +1,12 @@
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+*.tar
+*.sha256
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*

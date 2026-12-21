@@ -1,0 +1,15 @@
+.git
+.github
+bin
+dist
+docs
+deploy
+*.md
+*.exe
+*.test
+*.out
+*.tar
+*.sha256
+*.log
+.env
+.env.*

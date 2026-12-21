@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="BurstCalc: kalkulator rasio burst MikroTik untuk PPPoE, Hotspot, dan Simple Queue.">
+  <title>BurstCalc: Kalkulator Burst MikroTik</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/app.css">
+  <script src="assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Lewati ke konten</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-icon" src="assets/icon.svg" alt="" width="38" height="38">
+      <div class="brand-text">
+        <span class="brand-name">BurstCalc</span>
+        <span class="brand-tag">Hitung burst sekali, pakai di semua profil.</span>
+      </div>
+    </div>
+    <span id="version-badge" class="badge badge-soft" title="Versi aplikasi">v1.0.0</span>
+  </header>
+
+  <nav class="tabs" aria-label="Navigasi utama">
+    <a class="tab" href="#/calc" data-view="calc">Kalkulator</a>
+    <a class="tab" href="#/presets" data-view="presets">Preset</a>
+    <a class="tab" href="#/journal" data-view="journal">Journal</a>
+    <a class="tab" href="#/apply" data-view="apply">Apply</a>
+    <a class="tab" href="#/help" data-view="help">Bantuan</a>
+  </nav>
+
+  <div id="conn-banner" class="banner banner-error banner-inline" role="alert" hidden>
+    <span id="conn-banner-text">Server BurstCalc tidak terjangkau. Input terakhir tetap dipertahankan; preset dan journal lokal tidak berubah.</span>
+    <button type="button" id="retry-connection" class="btn btn-small">Coba lagi</button>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <main id="main" class="container" tabindex="-1">
+
+    <!-- ============ VIEW: KALKULATOR ============ -->
+    <section id="view-calc" class="view" data-view="calc" aria-labelledby="calc-title" hidden>
+      <div class="view-head">
+        <h1 id="calc-title">Kalkulator Burst</h1>
+        <p class="lede">Isi kecepatan paket dalam Mbps. Upload adalah <code>rx</code> dan download adalah <code>tx</code> dari sudut pandang router.</p>
+      </div>
+
+      <form id="calc-form" class="card stack" novalidate autocomplete="off">
+        <div class="field">
+          <label for="f-profileName">Nama profil / queue</label>
+          <input id="f-profileName" name="profileName" type="text" maxlength="64" spellcheck="false" autocapitalize="none" placeholder="contoh-5m" aria-describedby="hint-profileName">
+          <p class="hint" id="hint-profileName">Huruf, angka, titik, garis bawah, tanda hubung. Dipakai di snippet dan nama file. 1&ndash;64 karakter.</p>
+        </div>
+
+        <div class="grid-2">
+          <fieldset class="direction">
+            <legend>Upload <span class="direction-tag">rx</span></legend>
+            <div class="field">
+              <label for="f-uploadMax">Kecepatan upload (Mbps)</label>
+              <input id="f-uploadMax" name="uploadMax" type="number" inputmode="decimal" step="any" min="0.064" max="10000" placeholder="5" aria-describedby="hint-uploadMax">
+              <p class="hint" id="hint-uploadMax">1 Mbps = 1000 kbps. Rentang 0,064&ndash;10000 Mbps.</p>
+            </div>
+            <div class="field">
+              <div class="label-row">
+                <label for="f-uploadRatio">Rasio burst upload</label>
+                <output id="out-uploadRatio" class="output-chip" for="f-uploadRatio">200%</output>
+              </div>
+              <input id="f-uploadRatio" name="uploadRatio" type="range" min="100" max="400" step="5" value="200">
+              <div class="range-scale" aria-hidden="true"><span>100%</span><span>200%</span><span>400%</span></div>
+            </div>
+          </fieldset>
+
+          <fieldset class="direction">
+            <legend>Download <span class="direction-tag">tx</span></legend>
+            <div class="field">
+              <label for="f-downloadMax">Kecepatan download (Mbps)</label>
+              <input id="f-downloadMax" name="downloadMax" type="number" inputmode="decimal" step="any" min="0.064" max="10000" placeholder="10">
+              <p class="hint">1 Mbps = 1000 kbps. Rentang 0,064&ndash;10000 Mbps.</p>
+            </div>
+            <div class="field">
+              <div class="label-row">
+                <label for="f-downloadRatio">Rasio burst download</label>
+                <output id="out-downloadRatio" class="output-chip" for="f-downloadRatio">200%</output>
+              </div>
+              <input id="f-downloadRatio" name="downloadRatio" type="range" min="100" max="400" step="5" value="200">
+              <div class="range-scale" aria-hidden="true"><span>100%</span><span>200%</span><span>400%</span></div>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <div class="label-row">
+              <label for="f-thresholdPct">Threshold burst (% dari max)</label>
+              <output id="out-thresholdPct" class="output-chip" for="f-thresholdPct">75%</output>
+            </div>
+            <input id="f-thresholdPct" name="thresholdPct" type="range" min="10" max="95" step="1" value="75">
+            <p class="hint">Batas trafik rata-rata agar burst aktif. Dihitung dari max, bukan dari burst. 10&ndash;95%.</p>
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label for="f-limitAtPct">Limit-at / jaminan minimum (% dari max)</label>
+              <output id="out-limitAtPct" class="output-chip" for="f-limitAtPct">50%</output>
+            </div>
+            <input id="f-limitAtPct" name="limitAtPct" type="range" min="1" max="100" step="1" value="50">
+            <p class="hint">Dihitung dari max per arah. 1&ndash;100%.</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="f-burstTimeSec">Burst time (detik)</label>
+            <input id="f-burstTimeSec" name="burstTimeSec" type="number" inputmode="numeric" min="1" max="60" step="1" value="8">
+            <p class="hint">1&ndash;60 detik, default 8.</p>
+          </div>
+          <div class="field">
+            <label for="f-priority">Priority Simple Queue</label>
+            <select id="f-priority" name="priority">
+              <option value="1">1 (tertinggi)</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="7">7</option>
+              <option value="8" selected>8 (terendah, default)</option>
+            </select>
+            <p class="hint">1 tertinggi, 8 terendah.</p>
+          </div>
+        </div>
+
+        <details class="optional-fields">
+          <summary>Field opsional untuk snippet IP statis &amp; RADIUS</summary>
+          <div class="grid-3">
+            <div class="field">
+              <label for="f-username">Username PPP / RADIUS</label>
+              <input id="f-username" name="username" type="text" maxlength="64" spellcheck="false" autocapitalize="none" placeholder="budi">
+              <p class="hint">Huruf, angka, titik, garis bawah, @, tanda hubung.</p>
+            </div>
+            <div class="field">
+              <label for="f-targetIpv4">Target IPv4 statis</label>
+              <input id="f-targetIpv4" name="targetIpv4" type="text" inputmode="decimal" maxlength="15" spellcheck="false" placeholder="10.10.0.20">
+              <p class="hint">Contoh 10.10.0.20. Tanpa prefix.</p>
+            </div>
+            <div class="field">
+              <label for="f-macAddress">MAC address DHCP lease</label>
+              <input id="f-macAddress" name="macAddress" type="text" maxlength="17" spellcheck="false" autocapitalize="characters" placeholder="AA:BB:CC:DD:EE:FF">
+              <p class="hint">6 oktet hex, pemisah : atau -.</p>
+            </div>
+          </div>
+        </details>
+
+        <div id="calc-errors" class="banner banner-error" role="alert" hidden>
+          <strong>Periksa kembali input berikut:</strong>
+          <ul id="calc-error-list"></ul>
+        </div>
+      </form>
+
+      <div class="card stack result-card" aria-live="polite">
+        <div class="card-head">
+          <h2>Hasil</h2>
+          <span id="calc-status" class="status-note">Siap menghitung.</span>
+        </div>
+
+        <div id="result-stale-note" class="banner banner-warn" role="status" hidden>Hasil di bawah berasal dari input sebelumnya karena server tidak terjangkau. Periksa koneksi lalu coba lagi.</div>
+        <div id="calc-fatal" class="banner banner-error" role="alert" hidden></div>
+        <div id="calc-warnings" class="banner banner-warn" role="status" hidden></div>
+
+        <div class="ratelimit-hero">
+          <div class="ratelimit-label">String <code>rate-limit</code> RouterOS</div>
+          <code id="rate-limit-value" class="ratelimit-value">5M/10M 10M/20M 3750k/7500k 8/8 8 2500k/5000k</code>
+          <div class="row-actions">
+            <button type="button" id="copy-rate-limit" class="btn btn-primary">Salin rate-limit</button>
+            <button type="button" id="calc-journal-btn" class="btn">Catat ke journal</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="summary-box">
+            <h3>Upload <span class="direction-tag">rx</span></h3>
+            <dl class="summary-list">
+              <div><dt>Max</dt><dd id="sum-upload-max">&ndash;</dd></div>
+              <div><dt>Burst</dt><dd id="sum-upload-burst">&ndash;</dd></div>
+              <div><dt>Threshold</dt><dd id="sum-upload-threshold">&ndash;</dd></div>
+              <div><dt>Limit-at</dt><dd id="sum-upload-limit">&ndash;</dd></div>
+            </dl>
+          </div>
+          <div class="summary-box">
+            <h3>Download <span class="direction-tag">tx</span></h3>
+            <dl class="summary-list">
+              <div><dt>Max</dt><dd id="sum-download-max">&ndash;</dd></div>
+              <div><dt>Burst</dt><dd id="sum-download-burst">&ndash;</dd></div>
+              <div><dt>Threshold</dt><dd id="sum-download-threshold">&ndash;</dd></div>
+              <div><dt>Limit-at</dt><dd id="sum-download-limit">&ndash;</dd></div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="quick-preset">
+          <label for="quick-preset-name" class="sr-only-label">Nama preset baru</label>
+          <input id="quick-preset-name" type="text" maxlength="64" placeholder="Nama preset, misal Paket 10M" aria-label="Nama preset baru">
+          <button type="button" id="quick-preset-save" class="btn">Simpan preset</button>
+        </div>
+        <p class="hint" id="sum-result-id">ResultID: &ndash;</p>
+      </div>
+
+      <div class="card stack snippet-card">
+        <div class="card-head">
+          <h2>Snippet RouterOS &amp; RADIUS</h2>
+          <span class="hint">Semua snippet berasal dari satu CalcResult.</span>
+        </div>
+        <div class="snippet-tabs" role="tablist" aria-label="Format snippet" id="snippet-tabs">
+          <button type="button" class="snippet-tab" role="tab" id="tab-rate-limit" data-format="rate-limit" aria-controls="snippet-panel" aria-selected="true" tabindex="0">Rate-limit</button>
+          <button type="button" class="snippet-tab" role="tab" id="tab-ppp-profile" data-format="ppp-profile" aria-controls="snippet-panel" aria-selected="false" tabindex="-1">Profil PPP</button>
+          <button type="button" class="snippet-tab" role="tab" id="tab-hotspot-profile" data-format="hotspot-profile" aria-controls="snippet-panel" aria-selected="false" tabindex="-1">Profil Hotspot</button>
+          <button type="button" class="snippet-tab" role="tab" id="tab-simple-queue" data-format="simple-queue" aria-controls="snippet-panel" aria-selected="false" tabindex="-1">Simple Queue</button>
+          <button type="button" class="snippet-tab" role="tab" id="tab-radius" data-format="radius" aria-controls="snippet-panel" aria-selected="false" tabindex="-1">RADIUS</button>
+          <button type="button" class="snippet-tab" role="tab" id="tab-static-ip" data-format="static-ip" aria-controls="snippet-panel" aria-selected="false" tabindex="-1">IP Statis</button>
+        </div>
+        <div id="snippet-panel" role="tabpanel" aria-labelledby="tab-rate-limit" tabindex="0" class="snippet-panel">
+          <pre class="snippet-pre"><code id="snippet-code"></code></pre>
+        </div>
+        <div class="row-actions">
+          <button type="button" id="copy-snippet" class="btn btn-primary">Salin snippet</button>
+          <button type="button" id="download-snippet" class="btn">Unduh snippet</button>
+          <span id="snippet-meta" class="hint"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ VIEW: PRESET ============ -->
+    <section id="view-presets" class="view" data-view="presets" aria-labelledby="presets-title" hidden>
+      <div class="view-head">
+        <h1 id="presets-title">Preset</h1>
+        <p class="lede">Preset bawaan berasal dari server. Preset pengguna disimpan di <code>localStorage</code> browser ini (maksimum 100).</p>
+      </div>
+
+      <div id="presets-storage-warning" class="banner banner-warn stack" role="alert" hidden>
+        <strong>Data preset lama tidak dikenali.</strong>
+        <span id="presets-warning-text">Data dengan schema tidak dikenal tidak ditimpa. Unduh dulu data lama sebelum reset.</span>
+        <div class="row-actions">
+          <button type="button" id="presets-download-old" class="btn">Unduh data lama</button>
+          <button type="button" id="presets-reset-corrupt" class="btn btn-danger">Reset preset</button>
+        </div>
+      </div>
+
+      <div class="card stack">
+        <h2>Simpan dari kalkulator</h2>
+        <form id="preset-add-form" class="inline-form" novalidate>
+          <label for="preset-name-input" class="sr-only-label">Nama preset</label>
+          <input id="preset-name-input" type="text" maxlength="64" placeholder="Nama preset (1&ndash;64 karakter)" autocomplete="off">
+          <button type="submit" class="btn btn-primary">Simpan preset</button>
+        </form>
+        <p class="hint">Nama preset unik tanpa membedakan huruf besar/kecil. Input diambil dari kalkulator saat ini.</p>
+      </div>
+
+      <div class="card stack">
+        <div class="card-head">
+          <h2>Preset bawaan</h2>
+        </div>
+        <div id="default-presets-list" class="preset-list"></div>
+      </div>
+
+      <div class="card stack">
+        <div class="card-head">
+          <h2>Preset saya <span id="preset-count" class="badge badge-soft">0/100</span></h2>
+        </div>
+        <div class="field">
+          <label for="preset-search">Cari preset</label>
+          <input id="preset-search" type="search" placeholder="Ketik nama preset..." autocomplete="off">
+        </div>
+        <div id="user-presets-list" class="preset-list"></div>
+      </div>
+
+      <div class="card stack">
+        <h2>Backup &amp; reset</h2>
+        <p class="hint">Export menghasilkan satu file JSON berisi preset dan journal. Import memvalidasi schema version, jumlah entri, dan rentang input sebelum menulis.</p>
+        <div class="row-actions">
+          <button type="button" id="export-backup-btn" class="btn">Export backup JSON</button>
+          <button type="button" id="import-backup-trigger" class="btn">Import backup JSON</button>
+          <input type="file" id="import-backup-input" accept="application/json,.json" class="visually-hidden" aria-label="Pilih file backup JSON">
+          <button type="button" id="reset-all-btn" class="btn btn-danger">Reset semua data lokal</button>
+        </div>
+        <p id="presets-backup-note" class="hint" role="status"></p>
+      </div>
+    </section>
+
+    <!-- ============ VIEW: JOURNAL ============ -->
+    <section id="view-journal" class="view" data-view="journal" aria-labelledby="journal-title" hidden>
+      <div class="view-head">
+        <h1 id="journal-title">Journal</h1>
+        <p class="lede">Riwayat hitung, apply, dan restore tersimpan di browser ini (maksimum 200, entri tertua dihapus lebih dulu). Waktu memakai waktu lokal browser.</p>
+      </div>
+
+      <div id="journal-storage-warning" class="banner banner-warn stack" role="alert" hidden>
+        <strong>Data journal lama tidak dikenali.</strong>
+        <span id="journal-warning-text">Data dengan schema tidak dikenal tidak ditimpa. Unduh dulu data lama sebelum reset.</span>
+        <div class="row-actions">
+          <button type="button" id="journal-download-old" class="btn">Unduh data lama</button>
+          <button type="button" id="journal-reset-corrupt" class="btn btn-danger">Reset journal</button>
+        </div>
+      </div>
+
+      <div class="card stack">
+        <div class="toolbar">
+          <div class="field field-inline">
+            <label for="journal-filter">Filter jenis</label>
+            <select id="journal-filter">
+              <option value="all">Semua</option>
+              <option value="calc">Hitung (calc)</option>
+              <option value="apply">Apply</option>
+              <option value="restore">Restore</option>
+            </select>
+          </div>
+          <span id="journal-count" class="badge badge-soft">0 entri</span>
+        </div>
+        <div class="row-actions">
+          <button type="button" id="journal-export-btn" class="btn">Export backup JSON</button>
+          <button type="button" id="journal-import-trigger" class="btn">Import backup JSON</button>
+          <input type="file" id="journal-import-input" accept="application/json,.json" class="visually-hidden" aria-label="Pilih file backup JSON">
+          <button type="button" id="journal-clear-btn" class="btn btn-danger">Kosongkan journal</button>
+        </div>
+        <p id="journal-note" class="hint" role="status"></p>
+      </div>
+
+      <div id="journal-list" class="journal-list"></div>
+    </section>
+
+    <!-- ============ VIEW: APPLY ============ -->
+    <section id="view-apply" class="view" data-view="apply" aria-labelledby="apply-title" hidden>
+      <div class="view-head">
+        <h1 id="apply-title">Apply ke RouterOS</h1>
+        <p class="lede">Hanya meng-update objek yang sudah ada: profil PPP, profil Hotspot, atau Simple Queue. Tidak ada pembuatan atau penghapusan objek.</p>
+      </div>
+
+      <div id="apply-disabled-notice" class="banner banner-info" role="status" hidden>
+        Fitur apply dinonaktifkan di server (<code>APPLY_ENABLED=false</code>). Kalkulator dan snippet tetap dapat digunakan.
+      </div>
+
+      <div id="apply-enabled-area" class="stack">
+        <div class="card stack">
+          <h2>1. Token admin</h2>
+          <p class="hint">Token hanya disimpan di memori JavaScript dan dihapus otomatis setelah 5 menit tanpa aktivitas. Token tidak pernah ditulis ke localStorage, journal, atau preset.</p>
+          <div class="field">
+            <label for="token-input">Token admin</label>
+            <input id="token-input" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Masukkan token admin">
+          </div>
+          <div class="row-actions">
+            <button type="button" id="token-use-btn" class="btn btn-primary">Gunakan token</button>
+            <button type="button" id="token-clear-btn" class="btn">Hapus token dari memori</button>
+          </div>
+          <p id="token-status" class="hint" role="status">Token belum dimuat.</p>
+        </div>
+
+        <div class="card stack">
+          <h2>2. Pilih target existing</h2>
+          <div class="toolbar">
+            <div class="field field-inline">
+              <label for="target-kind">Jenis target</label>
+              <select id="target-kind">
+                <option value="ppp">Profil PPP (/ppp/profile)</option>
+                <option value="hotspot">Profil Hotspot (/ip/hotspot/user/profile)</option>
+                <option value="queue">Simple Queue (/queue/simple)</option>
+              </select>
+            </div>
+            <button type="button" id="reload-targets-btn" class="btn">Muat target</button>
+          </div>
+          <div id="router-status" class="router-status" role="status" hidden></div>
+          <div id="apply-error" class="banner banner-error" role="alert" hidden></div>
+          <p id="targets-status" class="hint">Masukkan token lalu muat target.</p>
+          <div id="target-list" class="target-list" role="radiogroup" aria-label="Daftar target existing"></div>
+        </div>
+
+        <div class="card stack">
+          <h2>3. Terapkan hasil kalkulator</h2>
+          <div id="apply-preview" class="apply-preview"></div>
+          <div class="row-actions">
+            <button type="button" id="open-apply-modal-btn" class="btn btn-primary" disabled>Terapkan &amp; verifikasi...</button>
+          </div>
+          <p class="hint">Modal diff wajib dikonfirmasi. Target <code>default</code> memerlukan checkbox tambahan.</p>
+          <div id="apply-outcome" class="stack" role="status" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ VIEW: BANTUAN ============ -->
+    <section id="view-help" class="view" data-view="help" aria-labelledby="help-title" hidden>
+      <div class="view-head">
+        <h1 id="help-title">Bantuan</h1>
+        <p class="lede">Penjelasan singkat format rate-limit, arah rx/tx, dan perilaku apply.</p>
+      </div>
+
+      <div class="card stack prose">
+        <h2>Arah rx dan tx</h2>
+        <p>RouterOS membaca <code>rate-limit</code> dari sudut pandang router. <strong>rx adalah upload pelanggan</strong> dan <strong>tx adalah download pelanggan</strong>. Di UI, isian selalu ditulis upload lalu download; di API semuanya dalam kbps dengan <code>1M = 1000k</code>.</p>
+      </div>
+
+      <div class="card stack prose">
+        <h2>Format string rate-limit</h2>
+        <p>Lima kelompok dipisahkan spasi:</p>
+        <pre class="snippet-pre"><code>rx-rate/tx-rate rx-burst-rate/tx-burst-rate rx-burst-threshold/tx-burst-threshold rx-burst-time/tx-burst-time priority rx-limit-at/tx-limit-at</code></pre>
+        <p>Contoh untuk 5M/10M dengan rasio burst 200%, threshold 75%, limit-at 50%, burst-time 8 detik, priority 8:</p>
+        <pre class="snippet-pre"><code>5M/10M 10M/20M 3750k/7500k 8/8 8 2500k/5000k</code></pre>
+        <ul>
+          <li><code>burst = (max &times; rasio burst + 50) / 100</code> (pembulatan setengah ke atas, integer kbps).</li>
+          <li><code>threshold = (max &times; threshold% + 50) / 100</code>, dihitung dari max, bukan dari burst.</li>
+          <li><code>limit-at = (max &times; limit-at% + 50) / 100</code>, dihitung per arah.</li>
+          <li>Rate utama kelipatan 1000 ditulis dengan akhiran <code>M</code> (1000 &rarr; <code>1M</code>, 10000 &rarr; <code>10M</code>, 5000 &rarr; <code>5000k</code>). Threshold dan limit-at selalu ditulis dengan akhiran <code>k</code>.</li>
+          <li>Jika rasio burst 100%, burst sama dengan max dan tidak ada burst efektif; UI menampilkan peringatan.</li>
+        </ul>
+      </div>
+
+      <div class="card stack prose">
+        <h2>Snippet yang dihasilkan</h2>
+        <ul>
+          <li><strong>Rate-limit</strong>: string untuk field <code>rate-limit</code> PPP/Hotspot/RADIUS.</li>
+          <li><strong>Profil PPP</strong>: <code>/ppp profile set [find name="..."] rate-limit="..."</code>.</li>
+          <li><strong>Profil Hotspot</strong>: <code>/ip hotspot user profile set [find name="..."] rate-limit="..."</code>.</li>
+          <li><strong>Simple Queue</strong>: <code>/queue simple set</code> untuk enam field burst; <code>name</code> dan <code>target</code> tidak diubah.</li>
+          <li><strong>RADIUS</strong>: contoh <code>INSERT INTO radgroupreply</code> untuk atribut <code>Mikrotik-Rate-Limit</code>.</li>
+          <li><strong>IP Statis</strong>: <code>/ppp secret set</code> untuk <code>remote-address</code> dan <code>/ip dhcp-server lease set</code> untuk <code>address</code> berdasarkan MAC. Snippet ini tidak di-apply otomatis.</li>
+        </ul>
+      </div>
+
+      <div class="card stack prose">
+        <h2>Perilaku apply dan keamanan</h2>
+        <ul>
+          <li>Apply hanya meng-update objek existing; target dipilih dari daftar RouterOS, bukan diketik bebas.</li>
+          <li>Nama, <code>.id</code>, dan nilai lama harus cocok sebelum set (optimistic concurrency). Jika nilai di router sudah berubah, server menolak dengan HTTP 409.</li>
+          <li>Apply dianggap sukses hanya jika read-back membuktikan nilai baru terpasang. Jika set timeout, server membaca ulang target untuk memastikan.</li>
+          <li>Klik ganda diamankan dengan <code>clientRequestId</code> (UUID) dan cache idempotensi server selama 600 detik. ID sama dengan payload berbeda ditolak HTTP 409.</li>
+          <li>Token admin dikirim sebagai <code>Authorization: Bearer</code>. Lima kegagalan token per menit menyebabkan IP dikunci 5 menit.</li>
+          <li>Password API RouterOS tidak pernah dikirim ke browser dan tidak pernah dicatat di log.</li>
+          <li>Semua user yang memakai profil yang diubah akan terdampak; karena itu modal diff wajib dikonfirmasi.</li>
+        </ul>
+      </div>
+
+      <div class="card stack prose">
+        <h2>Penyimpanan browser</h2>
+        <p>Preset, journal, dan pengaturan kecil disimpan di <code>localStorage</code> browser ini tanpa database server. Gunakan tombol Export backup JSON di view Preset atau Journal untuk memindahkan data ke perangkat lain. Data dengan schema tidak dikenal tidak akan ditimpa; UI menawarkan unduh data lama sebelum reset.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="modal-root"></div>
+
+  <noscript>
+    <div class="noscript-note">BurstCalc membutuhkan JavaScript untuk kalkulator dan penyimpanan preset lokal. Aktifkan JavaScript di browser Anda.</div>
+  </noscript>
+</body>
+</html>

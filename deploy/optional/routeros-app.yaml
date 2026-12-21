@@ -1,0 +1,45 @@
+# Lampiran A: YAML App OPSIONAL, bukan jalur deploy utama.
+# Jangan dijalankan bersamaan dengan container manual (port 8081, env, dan target
+# apply akan ganda). Pindah ke jalur ini berarti menghentikan container manual,
+# menghapus DNAT manual port 8081, lalu memasang App.
+#
+# Konsekuensi jalur App: butuh akses registry + DNS, sistem App membuat swap file
+# sekitar 1 GiB saat App pertama di-enable, dan properti App dikunci
+# network=internal, use-https=no, auto-update=no. ROUTEROS_API_HOST wajib dibaca
+# dari output network App setelah App dibuat (jangan ditebak dari contoh subnet).
+# User API address, rule firewall, dan host wajib disesuaikan ulang dari nilai
+# aktual network App sebelum apply diaktifkan.
+#
+# File ini TIDAK memuat secret asli. Semua placeholder <...> wajib diganti dengan
+# nilai produksi dan file YAML berisi secret diperlakukan sebagai file privat.
+# Deploy pertama memakai APPLY_ENABLED "false"; aktifkan setelah verifikasi.
+name: burst-calc
+descr: Kalkulator rasio burst MikroTik untuk PPPoE dan Hotspot
+page: https://github.com/rnet/burst-calc
+category: network
+default-credential: token admin dipasang lewat environment
+services:
+  web:
+    image: ghcr.io/rnet/burst-calc:1.0.0
+    container_name: burst-calc-web
+    restart: unless-stopped
+    ports:
+      - 8081:8080/tcp:web
+    environment:
+      APP_ENV: production
+      APP_ADDR: ":8080"
+      LOG_LEVEL: info
+      GOMEMLIMIT: 12MiB
+      GOGC: "50"
+      APPLY_ENABLED: "false"
+      ADMIN_TOKEN_SHA256: "<hash-sha256-token-admin>"
+      ROUTEROS_API_HOST: "<ip-router-pada-network-app>"
+      ROUTEROS_API_PORT: "8729"
+      ROUTEROS_API_TLS: "true"
+      ROUTEROS_API_TLS_PIN_SHA256: "<fingerprint-sha256-sertifikat>"
+      ROUTEROS_API_USER: burstcalc
+      ROUTEROS_API_PASSWORD: "<password-api-acak-minimum-24-karakter>"
+      ROUTEROS_API_DIAL_TIMEOUT: 3s
+      ROUTEROS_API_TIMEOUT: 5s
+      TRUSTED_CIDRS: "10.2.187.20/32,192.168.88.0/24"
+      MAX_BODY_BYTES: "16384"

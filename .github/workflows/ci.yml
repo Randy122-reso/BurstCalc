@@ -1,0 +1,302 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VERSION_DEFAULT: "1.0.0"
+  BINARY_LIMIT_BYTES: "9437184" # 9 MiB
+  TAR_LIMIT_BYTES: "10485760" # 10 MiB
+  # Nilai dummy khusus smoke test; bukan secret produksi.
+  SMOKE_TOKEN_HASH: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  SMOKE_TLS_PIN: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  SMOKE_PASSWORD: "password-api-acak-32-karakter-xyz"
+
+jobs:
+  test:
+    name: Test, vet, staticcheck, build amd64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: gofmt check
+        run: |
+          out="$(gofmt -l cmd internal)"
+          if [ -n "$out" ]; then
+            echo "File Go berikut belum gofmt:"
+            echo "$out"
+            exit 1
+          fi
+          echo "gofmt OK"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -count=1
+
+      - name: staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@2025.1
+          "$(go env GOPATH)/bin/staticcheck" ./...
+
+      - name: Build binary linux/amd64
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags="-s -w -X main.version=${VERSION_DEFAULT}" \
+            -o dist/burst-calc-linux-amd64 ./cmd/burst-calc
+
+      - name: Upload binary amd64
+        uses: actions/upload-artifact@v4
+        with:
+          name: burst-calc-linux-amd64
+          path: dist/burst-calc-linux-amd64
+          retention-days: 7
+
+  binary-size:
+    name: Binary arm64 + size gate 9 MiB
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build binary linux/arm64 dan size gate 9 MiB
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+            -ldflags="-s -w -X main.version=${VERSION_DEFAULT}" \
+            -o dist/burst-calc-linux-arm64 ./cmd/burst-calc
+          size="$(wc -c < dist/burst-calc-linux-arm64 | tr -d ' ')"
+          echo "Binary arm64: ${size} byte (limit ${BINARY_LIMIT_BYTES} byte / 9 MiB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -gt "$BINARY_LIMIT_BYTES" ]; then
+            echo "GAGAL: binary arm64 melebihi 9 MiB"
+            exit 1
+          fi
+
+      - name: Upload binary arm64
+        uses: actions/upload-artifact@v4
+        with:
+          name: burst-calc-linux-arm64
+          path: dist/burst-calc-linux-arm64
+          retention-days: 7
+
+  tar-size:
+    name: Tar arm64 + checksum + size gate 10 MiB
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tar: ${{ steps.ver.outputs.tar }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hitung versi dan nama tar dari ref
+        id: ver
+        run: |
+          version="${VERSION_DEFAULT}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          tar="burst-calc-${version}-arm64.tar"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tar=${tar}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image arm64 dan export docker-archive
+        run: |
+          docker buildx build --platform linux/arm64 \
+            --build-arg VERSION="${{ steps.ver.outputs.version }}" \
+            --load -t "burst-calc:${{ steps.ver.outputs.version }}" .
+          mkdir -p dist
+          docker save "burst-calc:${{ steps.ver.outputs.version }}" \
+            -o "dist/${{ steps.ver.outputs.tar }}"
+
+      - name: Cek tar docker-archive dan ukuran maksimum 10 MiB
+        run: |
+          tar_path="dist/${{ steps.ver.outputs.tar }}"
+          test -f "$tar_path"
+          tar -tf "$tar_path" | grep -qx 'manifest.json'
+          size="$(wc -c < "$tar_path" | tr -d ' ')"
+          echo "Tar arm64 ${tar_path}: ${size} byte (limit ${TAR_LIMIT_BYTES} byte / 10 MiB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -gt "$TAR_LIMIT_BYTES" ]; then
+            echo "GAGAL: tar arm64 melebihi 10 MiB"
+            exit 1
+          fi
+
+      - name: Buat checksum SHA-256 tar
+        run: |
+          cd dist
+          sha256sum "${{ steps.ver.outputs.tar }}" > "${{ steps.ver.outputs.tar }}.sha256"
+          cat "${{ steps.ver.outputs.tar }}.sha256"
+
+      - name: Upload tar dan checksum sementara
+        uses: actions/upload-artifact@v4
+        with:
+          name: burst-calc-${{ steps.ver.outputs.version }}-arm64-tar
+          path: |
+            dist/burst-calc-${{ steps.ver.outputs.version }}-arm64.tar
+            dist/burst-calc-${{ steps.ver.outputs.version }}-arm64.tar.sha256
+          retention-days: 7
+
+  smoke:
+    name: Smoke container amd64 + aset gzip
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image linux/amd64
+        run: |
+          docker build --platform linux/amd64 \
+            --build-arg VERSION="${VERSION_DEFAULT}" \
+            -t burst-calc:smoke .
+
+      - name: Jalankan container dan uji endpoint
+        run: |
+          set -euo pipefail
+          docker run -d --name burst-calc -p 18081:8080 \
+            -e APPLY_ENABLED=false -e LOG_LEVEL=error \
+            -e ADMIN_TOKEN_SHA256="${SMOKE_TOKEN_HASH}" \
+            -e ROUTEROS_API_HOST=172.17.0.1 \
+            -e ROUTEROS_API_PORT=8729 \
+            -e ROUTEROS_API_TLS=true \
+            -e ROUTEROS_API_TLS_PIN_SHA256="${SMOKE_TLS_PIN}" \
+            -e ROUTEROS_API_USER=burstcalc \
+            -e ROUTEROS_API_PASSWORD="${SMOKE_PASSWORD}" \
+            -e TRUSTED_CIDRS= \
+            burst-calc:smoke
+          cleanup() {
+            docker logs burst-calc || true
+            docker rm -f burst-calc >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for _ in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18081/healthz > /tmp/healthz.json 2>/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 0.1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "GAGAL: /healthz tidak menjawab dalam 5 detik"
+            exit 1
+          fi
+          grep -q '"status":"ok"' /tmp/healthz.json
+          curl -fsS http://127.0.0.1:18081/readyz | grep -q '"applyEnabled":false'
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d '{"profileName":"contoh-5m","upload":{"maxKbps":5000,"burstRatioPct":200},"download":{"maxKbps":10000,"burstRatioPct":200},"thresholdPct":75,"limitAtPct":50,"burstTimeSec":8,"priority":8}' \
+            http://127.0.0.1:18081/api/v1/calc \
+            | grep -q '5M/10M 10M/20M 3750k/7500k 8/8 8 2500k/5000k'
+          curl -fsS --compressed -H 'Accept-Encoding: gzip' \
+            http://127.0.0.1:18081/assets/app.js | grep -q 'BurstCalc UI'
+          curl -fsS http://127.0.0.1:18081/ | grep -q 'assets/app.js'
+          echo "Smoke container OK (healthz, readyz, golden calc, aset gzip)"
+
+  security:
+    name: Security gate (govulncheck + Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: Build image untuk scan
+        run: |
+          docker build --platform linux/amd64 \
+            --build-arg VERSION="${VERSION_DEFAULT}" \
+            -t burst-calc:scan .
+
+      - name: Trivy filesystem dan konfigurasi
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Trivy image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: burst-calc:scan
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  release:
+    name: Publikasi artefak rilis tar arm64 (tag v*)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, binary-size, tar-size, smoke, security]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hitung versi dan nama tar dari tag
+        id: ver
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tar=burst-calc-${version}-arm64.tar" >> "$GITHUB_OUTPUT"
+
+      - name: Unduh tar dan checksum hasil gate
+        uses: actions/download-artifact@v4
+        with:
+          name: burst-calc-${{ steps.ver.outputs.version }}-arm64-tar
+          path: dist
+
+      - name: Unduh Syft
+        uses: anchore/sbom-action/download-syft@v0
+
+      - name: Buat SBOM SPDX JSON dari tar arm64
+        run: |
+          tar_path="dist/${{ steps.ver.outputs.tar }}"
+          (cd dist && sha256sum -c "${{ steps.ver.outputs.tar }}.sha256")
+          syft "docker-archive:${tar_path}" \
+            --output "spdx-json=dist/burst-calc-${{ steps.ver.outputs.version }}.spdx.json"
+
+      - name: Upload artefak rilis (tar + checksum + SBOM)
+        uses: actions/upload-artifact@v4
+        with:
+          name: burst-calc-${{ steps.ver.outputs.version }}-release-artifacts
+          path: |
+            dist/burst-calc-${{ steps.ver.outputs.version }}-arm64.tar
+            dist/burst-calc-${{ steps.ver.outputs.version }}-arm64.tar.sha256
+            dist/burst-calc-${{ steps.ver.outputs.version }}.spdx.json
+          retention-days: 90
